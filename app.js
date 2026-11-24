@@ -4,7 +4,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '1.0.0';
+  const VERSION = '1.1.0';
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => Array.from(el.querySelectorAll(s));
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -14,13 +14,14 @@
 
   /* ------------------------------------------------------------------ state */
   const S = {
-    args: [], ideas: [], playbook: [], settings: { theme: 'system' },
+    args: [], notes: [], ideas: [], playbook: [], settings: { theme: 'system' },
     route: { view: 'home' },
     ui: {
       search: '', tag: '', present: 'map', card: 0, ttAll: false,
       reviewOpts: { findings: true, playbook: true },
       timer: { total: 180, left: 180, running: false, last: 0, handle: null },
-      lastFormula: null, swReady: false, installEvt: null
+      lastFormula: null, swReady: false, installEvt: null,
+      noteSearch: '', noteTag: '', noteMode: 'write', noteSel: null, focusNote: null, keepMode: false, titleBefore: ''
     }
   };
   const cache = new Map();
@@ -56,7 +57,23 @@
     podium: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M12 16v4M8 20h8"/>',
     swords: '<path d="M14.5 17.5L3 6V3h3l11.5 11.5M13 19l6-6M16 16l4 4M19 21l2-2M9.5 6.5L21 18v3h-3"/>',
     wifi: '<path d="M2 8.8a15 15 0 0 1 20 0M5 12.6a10 10 0 0 1 14 0M8.5 16.4a5 5 0 0 1 7 0M12 20h.01"/>',
-    install: '<path d="M12 3v12M7 10l5 5 5-5"/><rect x="3" y="17" width="18" height="4" rx="1"/>'
+    install: '<path d="M12 3v12M7 10l5 5 5-5"/><rect x="3" y="17" width="18" height="4" rx="1"/>',
+    note: '<path d="M7 3h10a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M9 8h6M9 12h6M9 16h3"/>',
+    pin: '<path d="M9 3.5h6l-1 5.5 3 3V14H7v-2l3-3z"/><path d="M12 14v6.5"/>',
+    tag: '<path d="M3 12V4a1 1 0 0 1 1-1h8l9 9-9 9z"/><circle cx="7.5" cy="7.5" r="1.3"/>',
+    'f-heading': '<path d="M6 5v14M17 5v14M6 12h11"/>',
+    'f-bold': '<path d="M7 5h6a3.5 3.5 0 0 1 0 7H7zM7 12h7a3.5 3.5 0 0 1 0 7H7z"/>',
+    'f-italic': '<path d="M10 5h8M6 19h8M15 5L9 19"/>',
+    'f-strike': '<path d="M4 12h16"/><path d="M16 7.5C15.3 6 13.8 5 12 5c-2.2 0-4 1.3-4 3.2 0 1.1.6 2 1.7 2.6M8 16.5c.7 1.5 2.2 2.5 4 2.5 2.2 0 4-1.3 4-3.2 0-.5-.1-1-.4-1.5"/>',
+    'f-highlight': '<path d="M14.5 4.5l5 5L11 18H6v-5z"/><path d="M4 21h16"/>',
+    'f-list': '<path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1"/><circle cx="4.5" cy="12" r="1"/><circle cx="4.5" cy="18" r="1"/>',
+    'f-olist': '<path d="M10 6h10M10 12h10M10 18h10"/><path d="M4 4.5l1.5-1V9M3.5 14.2a1.5 1.5 0 0 1 3 .3c0 1-3 2.2-3 3.5h3"/>',
+    'f-checklist': '<rect x="3" y="4" width="6" height="6" rx="1.5"/><path d="M4.6 7l1.1 1.1L7.6 6M12 7h9M12 17h9"/><rect x="3" y="14" width="6" height="6" rx="1.5"/>',
+    'f-quote': '<path d="M5 5v14M10 8h10M10 12h10M10 16h6"/>',
+    'f-code': '<path d="M8 8l-4 4 4 4M16 8l4 4-4 4M13.5 5l-3 14"/>',
+    'f-link': '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
+    'f-wiki': '<path d="M9 4H5v16h4M15 4h4v16h-4"/><path d="M9.5 12h5"/>',
+    'f-hr': '<path d="M3 12h18"/><path d="M8 6.5h8M8 17.5h8" opacity=".35"/>'
   };
   const icon = (n, cls = '') => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ''}</svg>`;
 
@@ -126,17 +143,18 @@
   function save(key) {
     clearTimeout(timers[key]);
     timers[key] = setTimeout(() => {
-      const val = { args: S.args, ideas: S.ideas, playbook: S.playbook, settings: S.settings }[key];
+      const val = { args: S.args, notes: S.notes, ideas: S.ideas, playbook: S.playbook, settings: S.settings }[key];
       Store.set(key, JSON.parse(JSON.stringify(val)));
     }, 250);
   }
   function touch(a) { a.updatedAt = Date.now(); save('args'); }
 
   async function load() {
-    const [args, ideas, playbook, settings, seeded] = await Promise.all([
-      Store.get('args'), Store.get('ideas'), Store.get('playbook'), Store.get('settings'), Store.get('seeded')
+    const [args, ideas, playbook, settings, seeded, notes, notesSeeded] = await Promise.all([
+      Store.get('args'), Store.get('ideas'), Store.get('playbook'), Store.get('settings'), Store.get('seeded'), Store.get('notes'), Store.get('notesSeeded')
     ]);
     S.args = (args || []).map(normalizeArg);
+    S.notes = (notes || []).map(normalizeNote);
     S.ideas = ideas || [];
     S.playbook = playbook || [];
     S.settings = Object.assign({ theme: 'system' }, settings || {});
@@ -145,6 +163,11 @@
       S.ideas.unshift({ id: uid(), text: 'Capture half-formed ideas here. When one is ready, tap “Develop” to turn it into a full argument.', date: Date.now() });
       save('args'); save('ideas'); Store.set('seeded', true);
     }
+    if (!notesSeeded) { S.notes.unshift(normalizeNote(WELCOME_NOTE)); save('notes'); Store.set('notesSeeded', true); }
+    S.ui.noteMode = S.settings.noteMode || 'write';
+  }
+  function flushSaves() {
+    Object.keys(timers).forEach(k => { clearTimeout(timers[k]); const val = { args: S.args, notes: S.notes, ideas: S.ideas, playbook: S.playbook, settings: S.settings }[k]; if (val) Store.set(k, JSON.parse(JSON.stringify(val))); });
   }
 
   const EXAMPLE = {
@@ -174,7 +197,8 @@
   function parseRoute() {
     const p = location.hash.replace(/^#\/?/, '').split('/').map(decodeURIComponent);
     if (p[0] === 'arg' && p[1]) return { view: 'arg', id: p[1], tab: p[2] || 'build' };
-    if (['ideas', 'playbook', 'settings'].includes(p[0])) return { view: p[0] };
+    if (p[0] === 'note' && p[1]) return { view: 'note', id: p[1] };
+    if (['ideas', 'playbook', 'settings', 'notes'].includes(p[0])) return { view: p[0] };
     return { view: 'home' };
   }
   const go = (h) => { if (location.hash !== h) location.hash = h; else route(); };
@@ -182,6 +206,11 @@
     const prev = S.route;
     S.route = parseRoute();
     if (S.route.view === 'arg' && !current()) { S.route = { view: 'home' }; history.replaceState(null, '', '#/'); }
+    if (S.route.view === 'note' && !currentNote()) { S.route = { view: 'notes' }; history.replaceState(null, '', '#/notes'); }
+    if (S.route.view === 'note' && prev.id !== S.route.id) {
+      if (!S.ui.keepMode) { const n = currentNote(); S.ui.noteMode = (!filled(n.body) ? 'write' : (S.settings.noteMode || 'write')); }
+      S.ui.keepMode = false;
+    }
     if (prev.id !== S.route.id) S.ui.card = 0;
     if (prev.tab === 'present' && S.route.tab !== 'present') stopTimer();
     render();
@@ -291,9 +320,10 @@
     const v = S.route.view;
     $('#app').innerHTML = `<div class="shell view-${v}">
       <aside class="side">${renderSide()}</aside>
-      <main class="main">${v === 'arg' ? renderArg() : v === 'ideas' ? renderIdeas() : v === 'playbook' ? renderPlaybook() : v === 'settings' ? renderSettings() : renderHome()}</main>
+      <main class="main">${v === 'arg' ? renderArg() : v === 'note' ? renderNote(currentNote()) : v === 'notes' ? renderNotes() : v === 'ideas' ? renderIdeas() : v === 'playbook' ? renderPlaybook() : v === 'settings' ? renderSettings() : renderHome()}</main>
     </div>`;
     autosizeAll();
+    if (v === 'note') afterNoteRender();
     if (v === 'arg' && S.route.tab === 'logic') updateLogicLive();
     if (v === 'arg' && S.route.tab === 'build') updateDots();
   }
@@ -308,6 +338,16 @@
       .filter(a => !S.ui.tag || a.tags.includes(S.ui.tag))
       .filter(a => !q || [a.title, a.claim, a.resolution, a.notes, a.tags.join(' ')].join(' ').toLowerCase().includes(q))
       .sort((a, b) => b.updatedAt - a.updatedAt);
+    const notesSection = v === 'notes' || v === 'note';
+    let listBlock;
+    if (notesSection) {
+      const nl = filteredNotes(), ntags = noteTags();
+      listBlock = `
+      <div class="side-head"><h2>Notes</h2><button class="btn primary sm" data-action="new-note">${icon('plus')}New</button></div>
+      <label class="search">${icon('search')}<input type="search" placeholder="Search notes" value="${esc(S.ui.noteSearch)}" data-action="note-search" aria-label="Search notes"></label>
+      ${ntags.length ? `<div class="tagbar">${['', ...ntags].map(t => `<button class="chip ${S.ui.noteTag === t ? 'on' : ''}" data-action="note-tag" data-tag="${esc(t)}">${t ? '#' + esc(t) : 'All'}</button>`).join('')}</div>` : ''}
+      <div class="note-list">${nl.length ? nl.map(noteItem).join('') : `<div class="empty-mini">${S.ui.noteSearch.trim() || S.ui.noteTag ? 'No matches.' : 'No notes yet.'}</div>`}</div>`;
+    }
     return `
       <div class="brand">
         <div class="mark" aria-hidden="true">W</div>
@@ -316,17 +356,18 @@
       </div>
       <nav class="nav">
         ${navItem('#/', 'doc', 'Arguments', v === 'home' || v === 'arg', S.args.length)}
+        ${navItem('#/notes', 'note', 'Notes', notesSection, S.notes.length)}
         ${navItem('#/ideas', 'bulb', 'Ideas', v === 'ideas', S.ideas.length)}
         ${navItem('#/playbook', 'book', 'Playbook', v === 'playbook', S.playbook.length)}
         ${navItem('#/settings', 'sliders', 'Settings', v === 'settings')}
       </nav>
-      <div class="side-head">
+      ${notesSection ? listBlock : `<div class="side-head">
         <h2>Arguments</h2>
         <button class="btn primary sm" data-action="new">${icon('plus')}New</button>
       </div>
       <label class="search">${icon('search')}<input type="search" placeholder="Search arguments" value="${esc(S.ui.search)}" data-action="search" aria-label="Search arguments"></label>
       ${tags.length ? `<div class="tagbar">${['', ...tags].map(t => `<button class="chip ${S.ui.tag === t ? 'on' : ''}" data-action="tag-filter" data-tag="${esc(t)}">${t ? '#' + esc(t) : 'All'}</button>`).join('')}</div>` : ''}
-      <div class="arg-list">${list.length ? list.map(argItem).join('') : `<div class="empty-mini">${q || S.ui.tag ? 'No matches.' : 'No arguments yet.'}</div>`}</div>
+      <div class="arg-list">${list.length ? list.map(argItem).join('') : `<div class="empty-mini">${q || S.ui.tag ? 'No matches.' : 'No arguments yet.'}</div>`}</div>`}
       <div class="side-foot">Stored only on this device · v${VERSION}</div>`;
   }
 
@@ -354,9 +395,12 @@
         <p class="lede">Lay out your case in six parts, test it for gaps and fallacies, check its formal logic, rehearse it, and send it out for review — all offline.</p>
         <div class="hero-actions">
           <button class="btn primary lg" data-action="new">${icon('plus')}New argument</button>
+          <button class="btn ghost lg" data-action="new-note">${icon('note')}New note</button>
           ${S.args[0] ? `<a class="btn ghost lg" href="#/arg/${S.args.slice().sort((a, b) => b.updatedAt - a.updatedAt)[0].id}/build">Continue latest</a>` : ''}
         </div>
       </section>
+      ${S.notes.length ? `<section><div class="section-row"><h2 class="section-title">Recent notes</h2><a href="#/notes">All notes ${icon('next')}</a></div>
+        <div class="note-grid">${S.notes.slice().sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 3).map(noteCard).join('')}</div></section>` : ''}
       <section class="anatomy">
         <h2 class="section-title">Anatomy of an argument</h2>
         <div class="anatomy-grid">${parts.map((k, i) => `
@@ -480,6 +524,7 @@
 
     return `
       ${lessons.length ? `<details class="pb-remind"><summary>${icon('book')}<span>Your playbook · ${S.playbook.length} lesson${S.playbook.length > 1 ? 's' : ''}</span></summary><ul>${lessons.map(l => `<li>${esc(l.text)}</li>`).join('')}</ul>${S.playbook.length > 4 ? '<a href="#/playbook">See all</a>' : ''}</details>` : ''}
+      <div class="linked-notes">${icon('note')}<span class="ln-label">Notes</span>${S.notes.filter(n => n.argId === a.id).map(n => `<a class="chip" href="#/note/${n.id}">${esc(noteTitle(n))}</a>`).join('')}<button class="chip add" data-action="new-linked-note">${icon('plus')}New linked note</button></div>
       <div class="parts">
         ${partCard('frame', frame)}
         ${partCard('claim', claim)}
@@ -970,6 +1015,306 @@
         ${a.reviews.slice().sort((x, y) => y.date - x.date).map(rv => `<details class="rv"><summary><span>${new Date(rv.date).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}</span>${rv.parsed && rv.parsed.score != null ? `<span class="rv-score tone-${tone(rv.parsed.score)}">${rv.parsed.score}</span>` : ''}<button class="icon-btn subtle" data-action="rm-review" data-id="${rv.id}" aria-label="Delete review">${icon('trash')}</button></summary><div class="rv-text">${esc(rv.text)}</div></details>`).join('')}</section>` : ''}`;
   }
 
+  /* ------------------------------------------------------------------ notes */
+  const longDate = (d = new Date()) => d.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
+  const shortDate = (d = new Date()) => d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+
+  const NOTE_TEMPLATES = [
+    { id: 'blank', name: 'Blank note', glyph: '¶', blurb: 'An empty page. Write anything.', make: () => ({}) },
+    { id: 'daily', name: 'Daily journal', glyph: 'J', blurb: 'Today’s focus, free notes, and tomorrow’s tasks.', make: () => ({ title: longDate(), tags: ['journal'], body: '## Focus\n- \n\n## Notes\n\n\n## Tomorrow\n- [ ] ' }) },
+    { id: 'meeting', name: 'Meeting notes', glyph: 'M', blurb: 'Attendees, agenda, notes, and action items.', make: () => ({ title: 'Meeting — ' + shortDate(), tags: ['meeting'], body: '## Attendees\n- \n\n## Agenda\n1. \n\n## Notes\n\n\n## Action items\n- [ ] ' }) },
+    { id: 'research', name: 'Research', glyph: 'R', blurb: 'A question, sources, findings, and what’s still open.', make: () => ({ tags: ['research'], body: '**Question:** \n\n## Sources\n- \n\n## Key findings\n- \n\n## Quotes & data\n> \n\n## Open questions\n- ' }) },
+    { id: 'flow', name: 'Debate flow', glyph: 'F', blurb: 'Track your opponent’s points and your answers live.', make: () => ({ title: 'Flow — ' + shortDate(), tags: ['debate'], body: '| Their point | My response |\n|---|---|\n|  |  |\n|  |  |\n\n## Cross-examination questions\n- \n\n## Extend in rebuttal\n- [ ] ' }) },
+    { id: 'checklist', name: 'Checklist', glyph: '✓', blurb: 'A to-do list. Tap boxes to check them off.', make: () => ({ body: '- [ ] ' }) }
+  ];
+
+  const WELCOME_NOTE = {
+    title: 'Welcome to Notes', pinned: true, tags: ['guide'],
+    body: [
+      'Notes work like a plain notebook, with formatting whenever you want it.',
+      '',
+      '## Formatting',
+      'Use the toolbar, or type Markdown: **bold**, *italic*, ~~strike~~, ==highlight==, and `code`.',
+      '',
+      '## Checklists',
+      '- [x] Tap a box in Read mode to check it off',
+      '- [ ] Press Enter in a list and the next bullet appears',
+      '- [ ] Press Enter on an empty bullet to end the list',
+      '',
+      '## Link your thinking',
+      'Put a title in double brackets to link notes, like [[Debate prep ideas]]. If that note doesn’t exist yet, tapping the link creates it. Every note shows which notes link to it.',
+      '',
+      '## From note to argument',
+      'When an idea is ready, open the ••• menu and choose **Turn into argument** to build it out with the Toulmin model.',
+      '',
+      '> Switch between Write and Read at the top. On a computer, Split shows both side by side.'
+    ].join('\n')
+  };
+
+  function normalizeNote(n) {
+    n = n || {};
+    return {
+      id: n.id || uid(), title: n.title || '', body: n.body || '',
+      tags: Array.isArray(n.tags) ? n.tags : [], pinned: !!n.pinned, argId: n.argId || '',
+      createdAt: n.createdAt || Date.now(), updatedAt: n.updatedAt || Date.now()
+    };
+  }
+  const currentNote = () => S.route.view === 'note' ? S.notes.find(n => n.id === S.route.id) : null;
+  function firstLine(body) {
+    const l = String(body || '').split('\n').map(x => x.trim()).find(Boolean) || '';
+    return Markdown.toPlain(l).slice(0, 80);
+  }
+  const noteTitle = (n) => (n.title || '').trim() || firstLine(n.body) || 'Untitled note';
+  function findNoteByTitle(t) { t = String(t).trim().toLowerCase(); return S.notes.find(n => noteTitle(n).toLowerCase() === t); }
+  function newNote(extra) { const n = normalizeNote(extra); S.notes.unshift(n); save('notes'); return n; }
+  function touchNote(n) { n.updatedAt = Date.now(); save('notes'); }
+  function backlinksFor(n) {
+    const t = noteTitle(n).toLowerCase();
+    return S.notes.filter(o => o.id !== n.id && Markdown.wikiLinks(o.body).some(x => x.toLowerCase() === t));
+  }
+  function contextOf(body, title) {
+    const t = title.toLowerCase();
+    const line = String(body).split('\n').find(l => l.toLowerCase().includes('[[' + t)) || '';
+    const plain = Markdown.toPlain(line);
+    return plain.length > 120 ? plain.slice(0, 117) + '…' : plain;
+  }
+  const noteTags = () => [...new Set(S.notes.flatMap(n => n.tags))].sort();
+  function filteredNotes() {
+    const q = S.ui.noteSearch.trim().toLowerCase();
+    let list = S.notes.filter(n => !S.ui.noteTag || n.tags.includes(S.ui.noteTag));
+    if (q) list = list.filter(n => (n.title + ' ' + n.body + ' ' + n.tags.join(' ')).toLowerCase().includes(q));
+    const sort = S.settings.noteSort || 'updated';
+    return list.sort(sort === 'title' ? (a, b) => noteTitle(a).localeCompare(noteTitle(b)) : sort === 'created' ? (a, b) => b.createdAt - a.createdAt : (a, b) => b.updatedAt - a.updatedAt);
+  }
+  function snippet(n, q, len) {
+    let body = Markdown.toPlain(n.body);
+    if (!(n.title || '').trim()) { const fl = firstLine(n.body); if (body.startsWith(fl)) body = body.slice(fl.length).trim(); }
+    if (q) {
+      const i = body.toLowerCase().indexOf(q);
+      if (i >= 0) {
+        const s = Math.max(0, i - 40), seg = body.slice(s, s + len), j = i - s;
+        return (s > 0 ? '…' : '') + esc(seg.slice(0, j)) + '<mark>' + esc(seg.slice(j, j + q.length)) + '</mark>' + esc(seg.slice(j + q.length)) + (s + len < body.length ? '…' : '');
+      }
+    }
+    return esc(body.slice(0, len)) + (body.length > len ? '…' : '');
+  }
+  function countText(st) {
+    return `${st.words} word${st.words === 1 ? '' : 's'} · ${st.minutes} min read${st.tasks.total ? ` · ${st.tasks.done}/${st.tasks.total} tasks` : ''}`;
+  }
+
+  function noteItem(n) {
+    const active = S.route.view === 'note' && S.route.id === n.id;
+    const st = Markdown.stats(n.body);
+    const snip = snippet(n, S.ui.noteSearch.trim().toLowerCase(), 90);
+    return `<a href="#/note/${n.id}" class="note-item ${active ? 'active' : ''}" data-note-item="${n.id}">
+      <div class="ni-title">${n.pinned ? icon('pin', 'pin-ic') : ''}<span>${esc(noteTitle(n))}</span></div>
+      <div class="ni-snip">${snip || '<span class="muted-i">No additional text</span>'}</div>
+      <div class="ni-meta"><span>${ago(n.updatedAt)}</span>${st.tasks.total ? `<span>· ${st.tasks.done}/${st.tasks.total} done</span>` : ''}${n.tags.slice(0, 2).map(t => `<span class="ni-tag">#${esc(t)}</span>`).join('')}</div>
+    </a>`;
+  }
+
+  function noteCard(n) {
+    const st = Markdown.stats(n.body);
+    const q = S.ui.noteSearch.trim().toLowerCase();
+    const pct = st.tasks.total ? Math.round(st.tasks.done / st.tasks.total * 100) : 0;
+    const linked = n.argId && S.args.some(a => a.id === n.argId);
+    return `<a href="#/note/${n.id}" class="note-card ${n.pinned ? 'pinned' : ''}">
+      <div class="nc-head"><h3>${esc(noteTitle(n))}</h3>${n.pinned ? icon('pin', 'pin-ic') : ''}</div>
+      <p class="nc-snip">${snippet(n, q, 200) || '<span class="muted-i">Empty note</span>'}</p>
+      ${st.tasks.total ? `<div class="nc-tasks"><span class="bar"><span style="width:${pct}%"></span></span><span>${st.tasks.done}/${st.tasks.total}</span></div>` : ''}
+      <div class="nc-meta"><span>${ago(n.updatedAt)}</span>${n.tags.slice(0, 3).map(t => `<span class="ni-tag">#${esc(t)}</span>`).join('')}${linked ? `<span class="nc-link">${icon('doc')}Argument</span>` : ''}</div>
+    </a>`;
+  }
+
+  function notesGridHTML() {
+    const list = filteredNotes();
+    if (!list.length) return `<div class="empty sm">${icon('note', 'xl')}<p>${S.ui.noteSearch.trim() || S.ui.noteTag ? 'No notes match.' : 'No notes yet. Start one above.'}</p></div>`;
+    const pinned = list.filter(n => n.pinned), rest = list.filter(n => !n.pinned);
+    return (pinned.length ? `<h2 class="grid-label">${icon('pin')}Pinned</h2><div class="note-grid">${pinned.map(noteCard).join('')}</div>` : '') +
+      (rest.length ? `${pinned.length ? '<h2 class="grid-label">Notes</h2>' : ''}<div class="note-grid">${rest.map(noteCard).join('')}</div>` : '');
+  }
+
+  function renderNotes() {
+    const tags = noteTags(), sort = S.settings.noteSort || 'updated';
+    return `<div class="page notes-page">
+      <header class="page-head"><a href="#/" class="icon-btn back-btn" aria-label="Back">${icon('back')}</a>
+        <div><p class="eyebrow">Notebook</p><h1 class="page-title">Notes</h1><p class="muted">Write anything — formatted, linked, and searchable. Everything stays on this device.</p></div></header>
+      <div class="notes-actions">
+        <button class="btn primary" data-action="new-note">${icon('plus')}New note</button>
+        <button class="btn ghost" data-action="note-templates">${icon('doc')}From template</button>
+      </div>
+      <div class="notes-tools">
+        <label class="search">${icon('search')}<input type="search" placeholder="Search notes" value="${esc(S.ui.noteSearch)}" data-action="note-search" aria-label="Search notes"></label>
+        <div class="seg sm" role="group" aria-label="Sort">${[['updated', 'Recent'], ['created', 'Created'], ['title', 'A–Z']].map(([k, l]) => `<button class="${sort === k ? 'on' : ''}" data-action="note-sort" data-sort="${k}">${l}</button>`).join('')}</div>
+      </div>
+      ${tags.length ? `<div class="tagbar">${['', ...tags].map(t => `<button class="chip ${S.ui.noteTag === t ? 'on' : ''}" data-action="note-tag" data-tag="${esc(t)}">${t ? '#' + esc(t) : 'All'}</button>`).join('')}</div>` : ''}
+      <div id="notes-grid">${notesGridHTML()}</div>
+    </div>`;
+  }
+
+  const NOTE_FMT = [
+    ['h', 'heading', 'Heading'], ['bold', 'bold', 'Bold (Ctrl/⌘ B)'], ['italic', 'italic', 'Italic (Ctrl/⌘ I)'], ['strike', 'strike', 'Strikethrough'], ['highlight', 'highlight', 'Highlight'], '|',
+    ['ul', 'list', 'Bullet list'], ['ol', 'olist', 'Numbered list'], ['task', 'checklist', 'Checklist'], ['quote', 'quote', 'Quote'], '|',
+    ['code', 'code', 'Code'], ['link', 'link', 'Web link (Ctrl/⌘ K)'], ['wiki', 'wiki', 'Link to another note'], ['hr', 'hr', 'Divider']
+  ];
+
+  function renderNote(n) {
+    const mode = S.ui.noteMode || 'write';
+    const st = Markdown.stats(n.body);
+    const back = backlinksFor(n);
+    const arg = S.args.find(a => a.id === n.argId);
+    return `<div class="note-view mode-${mode}">
+      <header class="note-head">
+        <a href="#/notes" class="icon-btn back-btn" aria-label="Back to notes">${icon('back')}</a>
+        <a href="#/notes" class="crumb">${icon('note')}Notes</a>
+        <span class="note-status" id="note-status">${icon('check')}Saved</span>
+        <div class="seg sm note-modes" role="group" aria-label="View mode">${[['write', 'Write'], ['split', 'Split'], ['read', 'Read']].map(([k, l]) => `<button class="${mode === k ? 'on' : ''} m-${k}" data-action="note-mode" data-mode="${k}">${l}</button>`).join('')}</div>
+        <button class="icon-btn pin-btn ${n.pinned ? 'on' : ''}" data-action="note-pin" aria-label="${n.pinned ? 'Unpin' : 'Pin'} note" title="${n.pinned ? 'Unpin' : 'Pin to top'}">${icon('pin')}</button>
+        <button class="icon-btn" data-action="note-menu" aria-label="More actions">${icon('more')}</button>
+      </header>
+      <textarea class="note-title" data-note="title" rows="1" placeholder="Untitled" aria-label="Title">${esc(n.title)}</textarea>
+      <div class="note-meta">
+        <span id="note-count">${countText(st)}</span>
+        <span class="dotsep">·</span><span>Edited ${ago(n.updatedAt)}</span>
+      </div>
+      <div class="note-props">
+        <label class="prop">${icon('tag')}<input data-note-tags value="${esc(n.tags.join(', '))}" placeholder="Add tags, comma separated" aria-label="Tags"></label>
+        <label class="prop">${icon('doc')}<select data-note-arg aria-label="Linked argument"><option value="">Link an argument…</option>${S.args.map(a => `<option value="${a.id}" ${a.id === n.argId ? 'selected' : ''}>${esc(a.title || a.claim || 'Untitled argument')}</option>`).join('')}</select></label>
+      </div>
+      <div class="fmt-bar" role="toolbar" aria-label="Formatting">${NOTE_FMT.map(f => f === '|' ? '<span class="fmt-sep"></span>' : `<button class="fmt-btn" data-fmt="${f[0]}" title="${f[2]}" aria-label="${f[2]}">${icon('f-' + f[1])}</button>`).join('')}</div>
+      <div class="note-body">
+        <div class="note-editor"><textarea id="note-text" class="note-text" data-note="body" spellcheck="true" placeholder="Start writing…&#10;&#10;Use the toolbar, or type Markdown: # heading, **bold**, - list, - [ ] task, [[Another note]]">${esc(n.body)}</textarea></div>
+        <article class="note-preview md" id="note-preview"></article>
+      </div>
+      ${arg ? `<a class="linked-arg" href="#/arg/${arg.id}/build">${icon('doc')}<span><small>Linked argument</small>${esc(arg.title || arg.claim || 'Untitled argument')}</span>${icon('next')}</a>` : ''}
+      ${back.length ? `<section class="backlinks"><h3>${icon('f-wiki')}Linked from ${back.length} note${back.length > 1 ? 's' : ''}</h3><div class="bl-list">${back.map(b => `<a href="#/note/${b.id}" class="bl"><strong>${esc(noteTitle(b))}</strong><span>${esc(contextOf(b.body, noteTitle(n)))}</span></a>`).join('')}</div></section>` : ''}
+    </div>`;
+  }
+
+  function updateNotePreview() {
+    const n = currentNote(); if (!n) return;
+    const pv = $('#note-preview');
+    if (pv && S.ui.noteMode !== 'write') {
+      const r = Markdown.render(n.body, { noteExists: (t) => !!findNoteByTitle(t) });
+      const outline = S.ui.noteMode === 'read' && r.headings.length >= 3
+        ? `<nav class="outline"><p class="eyebrow">Contents</p>${r.headings.map(h => `<a href="#" data-action="outline" data-id="h-${h.id}" class="ol-${Math.min(h.lvl, 3)}">${esc(h.text)}</a>`).join('')}</nav>` : '';
+      pv.innerHTML = r.html.trim() ? outline + r.html
+        : `<div class="empty sm"><p>Nothing here yet.</p><button class="btn ghost sm" data-action="note-mode" data-mode="write">${icon('pen')}Start writing</button></div>`;
+    }
+    const c = $('#note-count'); if (c) c.textContent = countText(Markdown.stats(n.body));
+  }
+
+  let notePvT, noteSideT, noteSaveT;
+  function schedulePreview() { clearTimeout(notePvT); notePvT = setTimeout(updateNotePreview, 120); }
+  function scheduleNoteSide() {
+    clearTimeout(noteSideT);
+    noteSideT = setTimeout(() => { const n = currentNote(); if (!n) return; const it = $(`[data-note-item="${n.id}"]`); if (it) it.outerHTML = noteItem(n); }, 400);
+  }
+  function markSaving() {
+    const s = $('#note-status');
+    if (s) { s.classList.add('saving'); s.innerHTML = '<span class="spin"></span>Saving'; }
+    clearTimeout(noteSaveT);
+    noteSaveT = setTimeout(() => { const s2 = $('#note-status'); if (s2) { s2.classList.remove('saving'); s2.innerHTML = icon('check') + 'Saved'; } }, 650);
+  }
+
+  function setNoteMode(m) {
+    S.ui.noteMode = m; S.settings.noteMode = m; save('settings');
+    const y = window.scrollY;
+    render();
+    window.scrollTo(0, y);
+    if (m !== 'read') { const ta = $('#note-text'); if (ta && !ta.value) ta.focus(); }
+  }
+
+  function placeCaret(ta) {
+    const m = ta.value.match(/^- \[ \] $|^- $|^1\. $|\*\*Question:\*\* $|^\| +\|/m);
+    const pos = m ? m.index + (m[0].startsWith('|') ? 2 : m[0].length) : ta.value.length;
+    ta.focus(); ta.setSelectionRange(pos, pos);
+  }
+
+  function createNote(tplId, extra) {
+    const tpl = NOTE_TEMPLATES.find(t => t.id === tplId) || NOTE_TEMPLATES[0];
+    const n = newNote(Object.assign(tpl.make(), extra || {}));
+    S.ui.noteMode = 'write'; S.ui.keepMode = true;
+    S.ui.focusNote = (n.title || '').trim() ? 'body' : 'title';
+    closeModal();
+    go(`#/note/${n.id}`);
+    return n;
+  }
+
+  function notePicker() {
+    modal(`<div class="modal-head"><div><p class="eyebrow">New note</p><h2 class="modal-title">Start from a template</h2></div>
+      <button class="icon-btn" data-action="close-modal" aria-label="Close">${icon('x')}</button></div>
+      <div class="tpl-grid">${NOTE_TEMPLATES.map(t => `
+        <button class="tpl" data-action="create-note" data-template="${t.id}">
+          <span class="tpl-glyph">${esc(t.glyph)}</span><span class="tpl-name">${esc(t.name)}</span><span class="tpl-blurb">${esc(t.blurb)}</span>
+        </button>`).join('')}</div>`, 'wide');
+  }
+
+  function noteMenu(n) {
+    modal(`<div class="modal-head"><h2 class="modal-title">${esc(noteTitle(n))}</h2><button class="icon-btn" data-action="close-modal" aria-label="Close">${icon('x')}</button></div>
+      <div class="menu">
+        <button data-action="note-to-arg">${icon('swords')}<span>Turn into argument<small>Build it out with the Toulmin model</small></span></button>
+        <button data-action="note-ask">${icon('spark')}<span>Ask Claude about this note<small>Copies the note with a request for feedback</small></span></button>
+        <button data-action="note-copy">${icon('copy')}<span>Copy as Markdown<small>Paste into any app that understands formatting</small></span></button>
+        <button data-action="note-share">${icon('share')}<span>Share<small>Send the note as text</small></span></button>
+        <button data-action="note-download">${icon('download')}<span>Download .md<small>A Markdown file for other note apps</small></span></button>
+        <button data-action="note-dup">${icon('note')}<span>Duplicate<small>Make a copy to try a variation</small></span></button>
+        <button data-action="note-delete" class="danger">${icon('trash')}<span>Delete<small>You can undo right after</small></span></button>
+      </div>`, 'small');
+  }
+
+  const noteMarkdown = (n) => `# ${noteTitle(n)}\n\n${n.tags.length ? n.tags.map(t => '#' + t).join(' ') + '\n\n' : ''}${n.body}`.trim() + '\n';
+
+  function applyFmt(kind) {
+    const ta = $('#note-text'); if (!ta) return;
+    if (document.activeElement !== ta) { ta.focus(); if (S.ui.noteSel) ta.setSelectionRange(S.ui.noteSel[0], S.ui.noteSel[1]); }
+    const M = Markdown;
+    switch (kind) {
+      case 'bold': M.wrap(ta, '**', '**', 'bold text'); break;
+      case 'italic': M.wrap(ta, '*', '*', 'italic text'); break;
+      case 'strike': M.wrap(ta, '~~', '~~', 'text'); break;
+      case 'highlight': M.wrap(ta, '==', '==', 'highlighted'); break;
+      case 'code': { const sel = ta.value.slice(ta.selectionStart, ta.selectionEnd); if (sel.includes('\n')) M.wrap(ta, '```\n', '\n```', ''); else M.wrap(ta, '`', '`', 'code'); break; }
+      case 'link': {
+        const s = ta.selectionStart, e = ta.selectionEnd, sel = ta.value.slice(s, e) || 'link text';
+        if (/^https?:\/\//.test(sel)) { M.insertText(ta, `[link text](${sel})`); ta.setSelectionRange(s + 1, s + 10); }
+        else { M.insertText(ta, `[${sel}](https://)`); ta.setSelectionRange(s + sel.length + 3, s + sel.length + 11); }
+        break;
+      }
+      case 'wiki': M.wrap(ta, '[[', ']]', 'Note title'); break;
+      case 'hr': {
+        const s = ta.selectionStart, v = ta.value;
+        const pre = s === 0 ? '' : v[s - 1] !== '\n' ? '\n\n' : (s > 1 && v[s - 2] !== '\n' ? '\n' : '');
+        M.insertText(ta, pre + '---\n');
+        break;
+      }
+      default: M.linePrefix(ta, kind);
+    }
+    autosize(ta);
+    S.ui.noteSel = [ta.selectionStart, ta.selectionEnd];
+  }
+
+  function openWiki(title) {
+    let n = findNoteByTitle(title);
+    if (!n) { n = newNote({ title: title.trim() }); S.ui.noteMode = 'write'; S.ui.keepMode = true; S.ui.focusNote = 'body'; toast(`Created “${title.trim()}”`); }
+    go(`#/note/${n.id}`);
+  }
+
+  function refreshNoteLists(except) {
+    const side = $('.note-list');
+    if (side) { const l = filteredNotes(); side.innerHTML = l.length ? l.map(noteItem).join('') : `<div class="empty-mini">${S.ui.noteSearch.trim() || S.ui.noteTag ? 'No matches.' : 'No notes yet.'}</div>`; }
+    const grid = $('#notes-grid'); if (grid) grid.innerHTML = notesGridHTML();
+    $$('[data-action="note-search"]').forEach(i => { if (i !== except) i.value = S.ui.noteSearch; });
+  }
+
+  function afterNoteRender() {
+    const n = currentNote(); if (!n) return;
+    updateNotePreview();
+    const f = S.ui.focusNote; S.ui.focusNote = null;
+    if (f === 'title') { const t = $('.note-title'); t && t.focus(); }
+    else if (f === 'body') { const ta = $('#note-text'); if (ta) { placeCaret(ta); autosize(ta); } }
+  }
+
   /* ------------------------------------------------------------------ render: ideas / playbook / settings */
   function pageHead(title, sub, eyebrow) {
     return `<header class="page-head"><a href="#/" class="icon-btn back-btn" aria-label="Back">${icon('back')}</a><div><p class="eyebrow">${eyebrow}</p><h1 class="page-title">${title}</h1>${sub ? `<p class="muted">${sub}</p>` : ''}</div></header>`;
@@ -987,7 +1332,8 @@
           <p>${esc(i.text)}</p>
           <footer><span class="fine">${ago(i.date)}</span>
             <div class="btn-row tight">
-              <button class="btn ghost sm" data-action="develop" data-id="${i.id}">Develop ${icon('next')}</button>
+              <button class="btn ghost sm" data-action="idea-to-note" data-id="${i.id}">${icon('note')}Note</button>
+              <button class="btn ghost sm" data-action="develop" data-id="${i.id}">Argument ${icon('next')}</button>
               <button class="icon-btn subtle" data-action="rm-idea" data-id="${i.id}" aria-label="Delete idea">${icon('trash')}</button>
             </div></footer>
         </article>`).join('') : `<div class="empty sm"><p>No ideas yet.</p></div>`}</div>
@@ -1015,6 +1361,12 @@
         <div class="seg">${[['system', 'System'], ['light', 'Paper'], ['dark', 'Ink']].map(([k, l]) => `<button class="${th === k ? 'on' : ''}" data-action="theme" data-theme="${k}">${l}</button>`).join('')}</div>
       </section>
       <section class="card">
+        <h3 class="card-title">Notes</h3>
+        <p class="muted">Open the app to</p>
+        <div class="seg">${[['arguments', 'Arguments'], ['notes', 'Notes']].map(([k, l]) => `<button class="${(S.settings.start || 'arguments') === k ? 'on' : ''}" data-action="start" data-start="${k}">${l}</button>`).join('')}</div>
+        <div class="btn-row"><button class="btn ghost" data-action="export-notes-md">${icon('download')}Export all notes (.md)</button></div>
+      </section>
+      <section class="card">
         <h3 class="card-title">Offline & install</h3>
         <p class="muted">${S.ui.swReady ? 'Warrant is cached on this device and works without a connection.' : 'The offline cache activates when Warrant is served over HTTPS (e.g. GitHub Pages) and loaded once.'}</p>
         ${S.ui.installEvt ? `<button class="btn primary" data-action="install">${icon('install')}Install app</button>` : `<p class="fine">To install: in Safari, Share → Add to Home Screen. In Chrome, menu → Install app.</p>`}
@@ -1026,7 +1378,7 @@
           <button class="btn ghost" data-action="export-all">${icon('download')}Export backup</button>
           <label class="btn ghost">${icon('upload')}Import<input type="file" accept=".json,application/json" data-action="import" hidden></label>
         </div>
-        <p class="fine">${S.args.length} arguments · ${S.ideas.length} ideas · ${S.playbook.length} lessons. Import accepts a full backup or a single shared argument.</p>
+        <p class="fine">${S.args.length} arguments · ${S.notes.length} notes · ${S.ideas.length} ideas · ${S.playbook.length} lessons. Import accepts a full backup or a single shared argument.</p>
       </section>
       <section class="card danger-zone">
         <h3 class="card-title">Danger zone</h3>
@@ -1073,6 +1425,15 @@
   document.addEventListener('input', (e) => {
     const el = e.target;
     if (el.matches('textarea')) autosize(el);
+    if (el.dataset.note) {
+      const n = currentNote(); if (!n) return;
+      if (el.dataset.note === 'title' && /\n/.test(el.value)) { el.value = el.value.replace(/\s*\n\s*/g, ' '); autosize(el); }
+      n[el.dataset.note] = el.value;
+      if (el.id === 'note-text') S.ui.noteSel = [el.selectionStart, el.selectionEnd];
+      touchNote(n); markSaving(); schedulePreview(); scheduleNoteSide();
+      return;
+    }
+    if (el.dataset.action === 'note-search') { S.ui.noteSearch = el.value; refreshNoteLists(el); return; }
     const a = current();
     if (el.dataset.bind && a) {
       setPath(a, el.dataset.bind, el.value);
@@ -1103,14 +1464,66 @@
     }
     if (act === 'ropt') { S.ui.reviewOpts[el.dataset.k] = el.checked; rerenderTab(); }
     if (act === 'import' && el.files && el.files[0]) importFile(el.files[0]);
+    const n = currentNote();
+    if (n && act === 'md-task') {
+      n.body = Markdown.toggleTask(n.body, +el.dataset.line); touchNote(n);
+      const ta = $('#note-text'); if (ta) { ta.value = n.body; autosize(ta); }
+      updateNotePreview(); markSaving(); scheduleNoteSide();
+    }
+    if (n && el.hasAttribute('data-note-tags')) {
+      n.tags = [...new Set(el.value.split(',').map(t => t.trim().replace(/^#/, '').toLowerCase()).filter(Boolean))];
+      el.value = n.tags.join(', '); touchNote(n); $('.side').innerHTML = renderSide();
+    }
+    if (n && el.hasAttribute('data-note-arg')) { n.argId = el.value; touchNote(n); render(); }
+    if (n && el.dataset.note === 'title') {
+      const before = S.ui.titleBefore, after = noteTitle(n);
+      if (before && after && before.toLowerCase() !== after.toLowerCase()) {
+        const linked = S.notes.filter(o => o.id !== n.id && Markdown.wikiLinks(o.body).some(x => x.toLowerCase() === before.toLowerCase()));
+        if (linked.length) {
+          linked.forEach(o => { o.body = Markdown.renameWikiLinks(o.body, before, after); touchNote(o); });
+          toast(`Updated links in ${linked.length} note${linked.length > 1 ? 's' : ''}`);
+        }
+      }
+      S.ui.titleBefore = after;
+      $('.side').innerHTML = renderSide();
+    }
   });
+  document.addEventListener('focusout', (e) => {
+    if (e.target.id === 'note-text') S.ui.noteSel = [e.target.selectionStart, e.target.selectionEnd];
+  });
+  // Keep the editor focused when tapping formatting buttons (so the keyboard stays open)
+  ['mousedown', 'pointerdown'].forEach(ev => document.addEventListener(ev, (e) => { if (e.target.closest && e.target.closest('[data-fmt]')) e.preventDefault(); }));
+  // Some Android keyboards don't send a usable Enter keydown — catch the line break here instead
+  document.addEventListener('beforeinput', (e) => {
+    const ta = e.target;
+    if (ta.id !== 'note-text' || !(e.inputType === 'insertLineBreak' || e.inputType === 'insertParagraph')) return;
+    if (Markdown.canSmartEnter(ta)) { e.preventDefault(); setTimeout(() => { Markdown.smartEnter(ta); autosize(ta); }, 0); }
+  });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushSaves(); });
 
   document.addEventListener('focusin', (e) => {
     if (e.target.matches && e.target.matches('input.formula')) S.ui.lastFormula = e.target.dataset.bind;
+    if (e.target.dataset && e.target.dataset.note === 'title') { const n = currentNote(); if (n) S.ui.titleBefore = noteTitle(n); }
   });
 
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && $('#modal-root').classList.contains('open')) { closeModal(); return; }
+    if (e.target.id === 'note-text') {
+      const ta = e.target;
+      if (e.key === 'Enter' && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && !e.isComposing) { if (Markdown.smartEnter(ta)) { e.preventDefault(); autosize(ta); } return; }
+      if (e.key === 'Tab') { if (Markdown.indent(ta, e.shiftKey)) e.preventDefault(); return; }
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey) {
+        const k = { b: 'bold', i: 'italic', k: 'link' }[e.key.toLowerCase()];
+        if (k) { e.preventDefault(); applyFmt(k); return; }
+      }
+    }
+    if (e.target.dataset && e.target.dataset.note === 'title' && e.key === 'Enter') {
+      e.preventDefault();
+      if (S.ui.noteMode === 'read') { S.ui.focusNote = 'body'; setNoteMode('write'); return; }
+      const ta = $('#note-text'); if (ta) { ta.focus(); ta.setSelectionRange(0, 0); }
+      return;
+    }
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'e' && S.route.view === 'note') { e.preventDefault(); setNoteMode(S.ui.noteMode === 'read' ? 'write' : 'read'); return; }
     if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
       if (e.target.id === 'idea-input') { e.preventDefault(); addIdea(); }
       if (e.target.id === 'review-paste') { e.preventDefault(); saveReview(); }
@@ -1143,6 +1556,8 @@
   }
 
   document.addEventListener('click', async (e) => {
+    const fb = e.target.closest && e.target.closest('[data-fmt]');
+    if (fb) { e.preventDefault(); applyFmt(fb.dataset.fmt); return; }
     const t = e.target.closest('[data-action]');
     if (!t) return;
     const act = t.dataset.action;
@@ -1262,6 +1677,61 @@
       case 'apply': applySuggestion(a, t.dataset.key, t.dataset.idx); break;
       case 'rm-review': e.preventDefault(); a.reviews = a.reviews.filter(r => r.id !== t.dataset.id); touch(a); rerenderTab(); break;
       // ideas & playbook
+      // notes
+      case 'new-note': createNote('blank'); break;
+      case 'note-templates': notePicker(); break;
+      case 'create-note': createNote(t.dataset.template); break;
+      case 'note-sort': S.settings.noteSort = t.dataset.sort; save('settings'); render(); break;
+      case 'note-tag': S.ui.noteTag = t.dataset.tag; render(); break;
+      case 'note-mode': setNoteMode(t.dataset.mode); break;
+      case 'wikilink': e.preventDefault(); openWiki(t.dataset.title); break;
+      case 'outline': { e.preventDefault(); const h = document.getElementById(t.dataset.id); h && h.scrollIntoView({ behavior: 'smooth', block: 'start' }); break; }
+      case 'note-pin': { const n = currentNote(); n.pinned = !n.pinned; touchNote(n); render(); toast(n.pinned ? 'Pinned to top' : 'Unpinned'); break; }
+      case 'note-menu': noteMenu(currentNote()); break;
+      case 'note-copy': { const n = currentNote(); closeModal(); if (await copyText(noteMarkdown(n))) toast('Copied as Markdown'); break; }
+      case 'note-share': { const n = currentNote(); closeModal(); shareText(noteTitle(n), noteMarkdown(n)); break; }
+      case 'note-download': { const n = currentNote(); closeModal(); download(`${slug(noteTitle(n))}.md`, noteMarkdown(n), 'text/markdown'); break; }
+      case 'note-ask': {
+        const n = currentNote(); closeModal();
+        const prompt = `${noteMarkdown(n)}\n---\nThis is a note from my notebook. Please:\n1. Summarize the key points in a few lines.\n2. Point out gaps, unclear spots, or weak reasoning.\n3. Suggest what to research or add next.\n4. If it contains an argument, outline it as claim, data, warrant, and likely rebuttals.`;
+        if (await copyText(prompt)) toast('Copied — paste it into Claude'); else toast('Copy failed — try Share');
+        break;
+      }
+      case 'note-dup': {
+        const n = currentNote(); closeModal();
+        const c = newNote(Object.assign({}, n, { id: uid(), title: noteTitle(n) + ' (copy)', pinned: false, createdAt: Date.now(), updatedAt: Date.now() }));
+        go(`#/note/${c.id}`); toast('Duplicated'); break;
+      }
+      case 'note-delete': {
+        const n = currentNote(); closeModal();
+        const idx = S.notes.indexOf(n); S.notes.splice(idx, 1); save('notes'); go('#/notes');
+        toast('Note deleted', { action: 'Undo', onAction: () => { S.notes.splice(idx, 0, n); save('notes'); go(`#/note/${n.id}`); } });
+        break;
+      }
+      case 'note-to-arg': {
+        const n = currentNote(); closeModal();
+        const firstText = n.body.split('\n').map(l => l.trim()).find(l => l && !/^#{1,6}\s/.test(l) && !/^[-*_]{3,}$/.test(l)) || '';
+        const arg = newArg('toulmin', { title: noteTitle(n), claim: Markdown.toPlain(firstText).slice(0, 240), notes: Markdown.toPlain(n.body) ? n.body : '', tags: n.tags.slice() });
+        n.argId = arg.id; touchNote(n);
+        go(`#/arg/${arg.id}/build`);
+        toast('Argument created — your note is in its Scratchpad and linked');
+        break;
+      }
+      case 'new-linked-note': createNote('blank', { title: `Notes — ${a.title || a.claim || 'argument'}`.slice(0, 120), argId: a.id }); break;
+      case 'idea-to-note': {
+        const idea = S.ideas.find(i => i.id === t.dataset.id);
+        S.ideas = S.ideas.filter(i => i.id !== idea.id); save('ideas');
+        createNote('blank', { body: idea.text });
+        toast('Idea moved to Notes');
+        break;
+      }
+      case 'start': S.settings.start = t.dataset.start; save('settings'); render(); break;
+      case 'export-notes-md': {
+        if (!S.notes.length) { toast('No notes to export'); break; }
+        const md = S.notes.slice().sort((x, y) => noteTitle(x).localeCompare(noteTitle(y))).map(noteMarkdown).join('\n---\n\n');
+        download(`warrant-notes-${new Date().toISOString().slice(0, 10)}.md`, md, 'text/markdown');
+        break;
+      }
       case 'add-idea': addIdea(); break;
       case 'rm-idea': {
         const idx = S.ideas.findIndex(i => i.id === t.dataset.id); const [rem] = S.ideas.splice(idx, 1); save('ideas'); render();
@@ -1282,9 +1752,9 @@
       // settings
       case 'theme': S.settings.theme = t.dataset.theme; save('settings'); render(); break;
       case 'install': if (S.ui.installEvt) { S.ui.installEvt.prompt(); S.ui.installEvt = null; render(); } break;
-      case 'export-all': download(`warrant-backup-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify({ app: 'warrant', version: VERSION, exportedAt: new Date().toISOString(), arguments: S.args, ideas: S.ideas, playbook: S.playbook, settings: S.settings }, null, 2), 'application/json'); break;
-      case 'erase': confirmDialog('Erase everything?', 'This permanently deletes every argument, idea, and lesson on this device. Export a backup first if you might need them.', 'Erase all', () => {
-        S.args = []; S.ideas = []; S.playbook = []; save('args'); save('ideas'); save('playbook'); cache.clear(); go('#/'); toast('All data erased');
+      case 'export-all': download(`warrant-backup-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify({ app: 'warrant', version: VERSION, exportedAt: new Date().toISOString(), arguments: S.args, notes: S.notes, ideas: S.ideas, playbook: S.playbook, settings: S.settings }, null, 2), 'application/json'); break;
+      case 'erase': confirmDialog('Erase everything?', 'This permanently deletes every argument, note, idea, and lesson on this device. Export a backup first if you might need them.', 'Erase all', () => {
+        S.args = []; S.notes = []; S.ideas = []; S.playbook = []; save('args'); save('notes'); save('ideas'); save('playbook'); cache.clear(); go('#/'); toast('All data erased');
       }); break;
     }
   });
@@ -1361,10 +1831,15 @@
           const arg = normalizeArg(x); const i = S.args.findIndex(y => y.id === arg.id);
           if (i < 0) { S.args.push(arg); n++; } else if (arg.updatedAt > S.args[i].updatedAt) { S.args[i] = arg; n++; }
         });
+        (o.notes || []).forEach(x => {
+          const nt = normalizeNote(x); const i = S.notes.findIndex(y => y.id === nt.id);
+          if (i < 0) { S.notes.push(nt); n++; } else if (nt.updatedAt > S.notes[i].updatedAt) { S.notes[i] = nt; n++; }
+        });
+        save('notes');
         const ideaIds = new Set(S.ideas.map(i => i.id)); (o.ideas || []).forEach(i => { if (!ideaIds.has(i.id)) S.ideas.push(i); });
         const lessonTxt = new Set(S.playbook.map(l => l.text)); (o.playbook || []).forEach(l => { if (!lessonTxt.has(l.text)) S.playbook.push(l); });
         save('args'); save('ideas'); save('playbook'); cache.clear(); render();
-        toast(`Imported · ${n} argument${n === 1 ? '' : 's'} added or updated`); return;
+        toast(`Imported · ${n} item${n === 1 ? '' : 's'} added or updated`); return;
       }
       toast('That file isn’t a Warrant backup or argument');
     } catch (e) { toast('Could not read that file'); }
@@ -1380,6 +1855,7 @@
 
   async function boot() {
     await load();
+    if ((!location.hash || location.hash === '#' || location.hash === '#/') && S.settings.start === 'notes') history.replaceState(null, '', '#/notes');
     route();
     Store.persist();
     try {

@@ -1,11 +1,12 @@
 /* Warrant service worker — caches the app shell so it runs fully offline.
  * Bump CACHE when you change any file so devices pick up the new version. */
-const CACHE = 'warrant-v1.0.1';
+const CACHE = 'warrant-v1.1.0';
 const ASSETS = [
   './',
   './index.html',
   './styles.css',
   './logic.js',
+  './markdown.js',
   './analyzer.js',
   './templates.js',
   './store.js',
