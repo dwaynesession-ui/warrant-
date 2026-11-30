@@ -1,47 +1,29 @@
-/* Warrant service worker — caches the app shell so it runs fully offline.
- * Bump CACHE when you change any file so devices pick up the new version. */
-const CACHE = 'warrant-v1.1.0';
-const ASSETS = [
-  './',
-  './index.html',
-  './styles.css',
-  './logic.js',
-  './markdown.js',
-  './analyzer.js',
-  './templates.js',
-  './store.js',
-  './app.js',
-  './manifest.webmanifest',
-  './icon.svg',
-  './icon-192.png',
-  './icon-512.png',
-  './icon-maskable-512.png',
-  './apple-touch-icon.png'
-];
-
-self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting()));
-});
-
-self.addEventListener('activate', (e) => {
-  e.waitUntil(
-    caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k.startsWith('warrant-') && k !== CACHE).map((k) => caches.delete(k))))
-      .then(() => self.clients.claim())
-  );
-});
-
-// Cache-first for the app shell, falling back to network; navigation falls back to index.html offline.
-self.addEventListener('fetch', (e) => {
-  const req = e.request;
-  if (req.method !== 'GET' || new URL(req.url).origin !== self.location.origin) return;
-  e.respondWith(
-    caches.match(req, { ignoreSearch: true }).then((hit) => {
-      if (hit) return hit;
-      return fetch(req).then((res) => {
-        if (res && res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(req, copy)); }
-        return res;
-      }).catch(() => (req.mode === 'navigate' ? caches.match('./index.html') : Response.error()));
-    })
-  );
+// Larder offline cache. Bump VERSION when you update index.html.
+const VERSION = 'larder-v5';
+const CORE = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './maskable-512.png', './apple-touch-icon.png'];
+self.addEventListener('install', e => { e.waitUntil(caches.open(VERSION).then(c => c.addAll(CORE)).then(() => self.skipWaiting())); });
+self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => !k.startsWith(VERSION)).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
+self.addEventListener('fetch', e => {
+  const r = e.request; if (r.method !== 'GET') return;
+  const u = new URL(r.url);
+  if (u.origin === location.origin) {
+    if (r.mode === 'navigate') {
+      // Serve the app instantly from cache, refresh the cache in the background
+      e.respondWith(caches.open(VERSION).then(async c => {
+        const hit = await c.match('./index.html');
+        const net = fetch('./index.html').then(res => { if (res.ok) c.put('./index.html', res.clone()); return res; }).catch(() => hit);
+        return hit || net;
+      }));
+      return;
+    }
+    e.respondWith(caches.match(r, { ignoreSearch: true }).then(hit => hit || fetch(r).then(res => { const cp = res.clone(); caches.open(VERSION).then(c => c.put(r, cp)); return res; })));
+    return;
+  }
+  if (/fonts\.(googleapis|gstatic)\.com$/.test(u.hostname)) {
+    e.respondWith(caches.open(VERSION + '-fonts').then(async c => {
+      const hit = await c.match(r);
+      const net = fetch(r).then(res => { c.put(r, res.clone()); return res; }).catch(() => hit);
+      return hit || net;
+    }));
+  }
 });
